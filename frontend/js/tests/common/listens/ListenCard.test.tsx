@@ -1,7 +1,7 @@
 import * as React from "react";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { BrowserRouter } from "react-router";
+import { MemoryRouter } from "react-router";
 import NiceModal from "@ebay/nice-modal-react";
 import { set, omit } from "lodash";
 
@@ -66,7 +66,7 @@ const renderComponent = (
   context: Partial<GlobalAppContextT> = {}
 ) => {
   return render(
-    <BrowserRouter>
+    <MemoryRouter>
       <GlobalAppContext.Provider value={{ ...defaultContext, ...context }}>
         <ReactQueryWrapper>
           <ToastContainer />
@@ -75,7 +75,7 @@ const renderComponent = (
           </NiceModal.Provider>
         </ReactQueryWrapper>
       </GlobalAppContext.Provider>
-    </BrowserRouter>
+    </MemoryRouter>
   );
 };
 
@@ -218,6 +218,152 @@ describe("ListenCard", () => {
       "href",
       "/artist/mapped-artist-mbid/"
     );
+  });
+
+  describe("Copy track link", () => {
+    const recordingMBID = "058e6b8c-7834-4635-bfab-da5e70f51031";
+    const mapping = {
+      recording_mbid: "9541592c-0102-4b94-93cc-ee0f3cf83d64",
+      recording_name: "Previous recording",
+      release_mbid: "eff7949b-9440-4bae-9f09-b723a4710858",
+      artist_mbids: [],
+    };
+    const copyAction = { name: "Copy track link" };
+    const track = (id?: string | null, mapped?: MBIDMapping): Listen => ({
+      ...listen,
+      track_metadata: {
+        ...listen.track_metadata,
+        additional_info: {
+          recording_mbid: id,
+          recording_msid: "77060452-7b23-40d3-8109-546813745aca",
+          track_mbid: "ecd0487c-30b6-4b43-b08b-109497fd27d4",
+          release_mbid: mapping.release_mbid,
+        },
+        mbid_mapping: mapped,
+      },
+    });
+
+    let write: jest.SpyInstance;
+    beforeEach(() => {
+      write = jest
+        .spyOn(navigator.clipboard, "writeText")
+        .mockResolvedValue(undefined);
+    });
+
+    afterEach(() => {
+      write.mockRestore();
+    });
+
+    const copyLink = () => user.click(screen.getByRole("menuitem", copyAction));
+    const expectCopied = async (mbid: string) => {
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(write).toHaveBeenCalledWith(
+        `${window.location.origin}/track/${mbid}`
+      );
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        /^Track link copied$/
+      );
+    };
+
+    it.each([
+      { submitted: recordingMBID.toUpperCase(), expected: recordingMBID },
+      { submitted: null, expected: mapping.recording_mbid },
+      { submitted: undefined, expected: mapping.recording_mbid },
+    ])(
+      "copies the recording for ID $submitted",
+      async ({ submitted, expected }) => {
+        renderComponent({
+          showCopyTrackLink: true,
+          listen: track(submitted, mapping),
+        });
+        await user.click(screen.getByRole("button", { name: "More actions" }));
+        expect(write).not.toHaveBeenCalled();
+        await copyLink();
+        await expectCopied(expected);
+      }
+    );
+
+    it.each([
+      undefined,
+      null,
+      "",
+      " ",
+      "invalid",
+      "00000000-0000-0000-0000-000000000000",
+      `https://musicbrainz.org/recording/${recordingMBID}`,
+    ])(
+      "keeps other actions available without a valid recording ID (%s)",
+      (id) => {
+        renderComponent({ showCopyTrackLink: true, listen: track(id) });
+        expect(
+          screen.queryByRole("menuitem", copyAction)
+        ).not.toBeInTheDocument();
+        expect(write).not.toHaveBeenCalled();
+        expect(
+          screen.getByRole("menuitem", { name: "Link with MusicBrainz" })
+        ).toBeInTheDocument();
+      }
+    );
+
+    it("does not substitute a different mapping for a malformed submitted ID", () => {
+      renderComponent({
+        showCopyTrackLink: true,
+        listen: track("invalid", mapping),
+      });
+      expect(
+        screen.queryByRole("menuitem", copyAction)
+      ).not.toBeInTheDocument();
+    });
+
+    it("leaves other ListenCard menus unchanged by default", () => {
+      renderComponent({ listen: track(recordingMBID) });
+      expect(
+        screen.queryByRole("menuitem", copyAction)
+      ).not.toBeInTheDocument();
+    });
+
+    it.each([
+      { action: "linking", previous: undefined },
+      { action: "correcting", previous: mapping },
+    ])("copies the new track after $action", async ({ previous }) => {
+      renderComponent({
+        showCopyTrackLink: true,
+        listen: track(previous?.recording_mbid, previous),
+      });
+      const show = jest
+        .spyOn(NiceModal, "show")
+        .mockResolvedValueOnce(track(recordingMBID).track_metadata);
+      try {
+        await user.click(
+          screen.getByRole("menuitem", { name: "Link with MusicBrainz" })
+        );
+      } finally {
+        show.mockRestore();
+      }
+      await copyLink();
+      await expectCopied(recordingMBID);
+    });
+
+    it("reports a failed write without claiming success and allows retrying", async () => {
+      write.mockRejectedValueOnce(new Error("Denied"));
+      renderComponent({
+        showCopyTrackLink: true,
+        listen: track(recordingMBID),
+      });
+      await copyLink();
+      await screen.findByText("Could not copy track link");
+      const recovery = screen.getByRole("link", { name: "Open track page" });
+      expect(recovery).toHaveAttribute(
+        "href",
+        `${window.location.origin}/track/${recordingMBID}`
+      );
+      expect(screen.queryByText("Track link copied")).not.toBeInTheDocument();
+      // React Router must handle the click without reloading the player.
+      expect(fireEvent.click(recovery)).toBe(false);
+      await copyLink();
+      await screen.findByText("Track link copied");
+      expect(write).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("should render a play button by default", () => {

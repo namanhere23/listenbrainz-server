@@ -17,6 +17,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
 
 import * as recentListensProps from "../__mocks__/recentListensProps.json";
+import * as mappedListens from "../__mocks__/recentListensPropsThreeListens.json";
 import Listens, { ListensProps } from "../../src/user/Dashboard";
 import { renderWithProviders } from "../test-utils/rtl-test-utils";
 
@@ -26,10 +27,6 @@ jest.mock("socket.io-client", () => ({
 }));
 
 jest.unmock("react-toastify");
-// Font Awesome generates a random hash ID for each icon everytime.
-// Mocking Math.random() fixes this
-// https://github.com/FortAwesome/react-fontawesome/issues/194#issuecomment-627235075
-jest.spyOn(global.Math, "random").mockImplementation(() => 0);
 
 const userClickEvent = userEvent.setup();
 
@@ -99,9 +96,19 @@ jest.mock("react-datetime-picker/dist/entry.nostyle", () => {
   return MockDateTimePicker;
 });
 
+let server: SetupServerApi;
+
+// Run after React Testing Library unmounts the dashboard.
+afterEach(async () => {
+  await queryClient.cancelQueries();
+  queryClient.clear();
+  server.resetHandlers();
+  mockSearchParam = {};
+  window.history.replaceState({}, "", "/");
+});
+
 describe("Dashboard page", () => {
   jest.setTimeout(10000);
-  let server: SetupServerApi;
   beforeAll(async () => {
     const handlers = [
       http.post("/", async (path) => HttpResponse.json(props)),
@@ -127,13 +134,6 @@ describe("Dashboard page", () => {
     ];
     server = setupServer(...handlers);
     server.listen();
-  });
-  afterEach(async () => {
-    await queryClient.cancelQueries();
-    queryClient.clear();
-    server.resetHandlers();
-    mockSearchParam = {};
-    window.history.replaceState({}, "", "/");
   });
   afterAll(() => {
     server.close();
@@ -396,6 +396,62 @@ describe("Dashboard page", () => {
       const websocketClients = websocketServer.server.clients();
       expect(websocketClients.length).toBeGreaterThanOrEqual(1);
       expect(receivedUserNameMessage).toBeTruthy();
+    });
+
+    it("copies the correct track for saved, new and playing listens when signed out", async () => {
+      const [saved, playing, incoming] = mappedListens.listens;
+      server.use(
+        http.post("/", () =>
+          HttpResponse.json({
+            ...mappedListens,
+            listens: [saved],
+            playingNow: { ...playing, playing_now: true },
+          })
+        )
+      );
+      renderWithProviders(
+        <Listens />,
+        { currentUser: {} as ListenBrainzUser },
+        { wrapper: reactQueryWrapper }
+      );
+
+      const history = await screen.findByTestId("listens");
+      await websocketServer.connected;
+      await act(async () => {
+        websocketServer.server.emit("listen", JSON.stringify(incoming));
+      });
+      const fresh = await screen.findByTestId("webSocketListens");
+      const now = screen
+        .getAllByTestId("listen")
+        .find((card) => within(card).queryByText(/Listening now/));
+      expect(now).toBeDefined();
+
+      const write = jest
+        .spyOn(navigator.clipboard, "writeText")
+        .mockResolvedValue(undefined);
+      const checkCopy = async (section: HTMLElement, row: typeof saved) => {
+        const menu = within(section);
+        await userClickEvent.click(
+          menu.getByRole("button", { name: "More actions" })
+        );
+        await userClickEvent.click(
+          menu.getByRole("menuitem", { name: "Copy track link" })
+        );
+        expect(write).toHaveBeenLastCalledWith(
+          `${window.location.origin}/track/${row.track_metadata.mbid_mapping.recording_mbid}`
+        );
+      };
+      try {
+        await checkCopy(history, saved);
+        await checkCopy(fresh, incoming);
+        await checkCopy(now!, playing);
+        expect(write).toHaveBeenCalledTimes(3);
+      } finally {
+        write.mockRestore();
+      }
+      expect(
+        screen.queryByRole("menuitem", { name: "Delete Listen" })
+      ).not.toBeInTheDocument();
     });
 
     it('calls correct handler for "listen" event', async () => {

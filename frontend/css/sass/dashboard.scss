@@ -7,18 +7,12 @@
 }
 
 .webSocket-box {
-  max-height: 420px;
   min-height: 150px;
-  position: relative;
-  overflow: hidden;
   border-bottom-style: inset;
   .read-more {
-    position: absolute;
-    bottom: 0;
-    width: 100%;
+    position: static;
     text-align: center;
-    padding: 100px 0 20px;
-    background-image: linear-gradient(to bottom, transparent, #fff 80%);
+    padding: 0 0 20px;
   }
 }
 

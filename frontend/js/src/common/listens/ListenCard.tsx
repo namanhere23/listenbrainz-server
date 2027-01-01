@@ -11,6 +11,7 @@ import { faPlayCircle } from "@fortawesome/free-regular-svg-icons";
 import {
   faCode,
   faCommentDots,
+  faCopy,
   faEllipsisVertical,
   faExternalLinkAlt,
   faImage,
@@ -31,6 +32,7 @@ import { Link } from "react-router";
 import { toast } from "react-toastify";
 import { useSetAtom } from "jotai";
 import { parseISO } from "date-fns";
+import { UUID_REGEXP } from "../../utils/constants";
 import {
   fullLocalizedDateFromTimestampOrISODate,
   getAlbumArtFromListenMetadata,
@@ -39,6 +41,7 @@ import {
   getArtistLink,
   getArtistMBIDs,
   getArtistName,
+  getBaseUrl,
   getRecordingMBID,
   getRecordingMSID,
   getReleaseGroupMBID,
@@ -94,11 +97,27 @@ export type ListenCardProps = {
   feedbackComponent?: JSX.Element;
   // These go in the dropdown menu
   additionalMenuItems?: JSX.Element[];
+  showCopyTrackLink?: boolean;
   // This optional JSX element is for a custom icon
   additionalActions?: JSX.Element;
   // Hide play button
   disablePlayback?: boolean;
 };
+
+async function copyTrackLink(url: string) {
+  try {
+    await navigator.clipboard.writeText(url);
+  } catch {
+    toast.error(
+      <ToastMsg
+        title="Could not copy track link"
+        message={<Link to={url}>Open track page</Link>}
+      />
+    );
+    return;
+  }
+  toast.success("Track link copied");
+}
 
 export default function ListenCard(props: ListenCardProps) {
   const {
@@ -114,6 +133,7 @@ export default function ListenCard(props: ListenCardProps) {
     compact,
     feedbackComponent,
     additionalMenuItems,
+    showCopyTrackLink = false,
     additionalActions,
     disablePlayback,
     ...otherProps
@@ -254,6 +274,12 @@ export default function ListenCard(props: ListenCardProps) {
   const isLoggedIn = !isEmpty(currentUser);
   const recordingMSID = getRecordingMSID(displayListen);
   const recordingMBID = getRecordingMBID(displayListen);
+  const trackURL =
+    showCopyTrackLink &&
+    typeof recordingMBID === "string" &&
+    UUID_REGEXP.test(recordingMBID)
+      ? `${getBaseUrl()}/track/${recordingMBID.toLowerCase()}`
+      : undefined;
   const trackMBID = get(
     displayListen,
     "track_metadata.additional_info.track_mbid"
@@ -454,6 +480,13 @@ export default function ListenCard(props: ListenCardProps) {
                         target: "_blank",
                         rel: "noopener noreferrer",
                       }}
+                    />
+                  )}
+                  {trackURL && (
+                    <ListenControl
+                      icon={faCopy}
+                      text="Copy track link"
+                      action={() => copyTrackLink(trackURL)}
                     />
                   )}
                   {renderBrainzplayer && (

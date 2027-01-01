@@ -420,6 +420,7 @@ export default function Listen() {
           className={`${listen.playing_now ? "playing-now " : ""}${
             shouldBeDeleted ? "deleted " : ""
           }`}
+          showCopyTrackLink
           additionalMenuItems={additionalMenuItems}
         />
       );
